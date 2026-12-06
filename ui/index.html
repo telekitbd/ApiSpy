@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ApiSpy</title>
+<style>
+:root{
+  --bg:#0f1218;--panel:#151a23;--panel2:#1a2030;--line:#252d3d;--text:#e6e9ef;--mute:#8b94a7;
+  --accent:#4f9dff;--ok:#3ecf8e;--warn:#f5a524;--err:#f0616d;--sel:#1d2b45;
+  --mono:ui-monospace,SFMono-Regular,Consolas,"Cascadia Mono",monospace;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font:13px/1.4 "Segoe UI",system-ui,sans-serif}
+button,input,select{font:inherit;color:inherit}
+.app{display:flex;flex-direction:column;height:100%}
+header{display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}
+.logo{font-weight:700;font-size:15px;letter-spacing:.3px;display:flex;align-items:center;gap:8px}
+.logo i{width:10px;height:10px;border-radius:50%;background:var(--mute);display:inline-block}
+.logo i.on{background:var(--err);box-shadow:0 0 0 4px #f0616d33;animation:p 1.2s infinite}
+@keyframes p{50%{box-shadow:0 0 0 7px #f0616d00}}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{background:transparent;border:0;padding:6px 12px;cursor:pointer;color:var(--mute)}
+.seg button.on{background:var(--sel);color:var(--text)}
+.btn{background:var(--panel2);border:1px solid var(--line);padding:6px 12px;border-radius:8px;cursor:pointer}
+.btn:hover{border-color:#3a4660}
+.btn.go{background:var(--ok);border-color:var(--ok);color:#06210f;font-weight:600}
+.btn.stop{background:var(--err);border-color:var(--err);color:#2a0509;font-weight:600}
+.btn:disabled{opacity:.5;cursor:default}
+.sp{flex:1}
+.pill{padding:3px 9px;border-radius:99px;background:var(--panel2);border:1px solid var(--line);color:var(--mute);font-size:12px}
+.pill.ok{color:var(--ok);border-color:#3ecf8e55}
+.picker{position:relative}
+.picker .box{position:absolute;top:36px;left:0;width:300px;max-height:340px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 30px #0008;z-index:20;display:none;flex-direction:column}
+.picker.open .box{display:flex}
+.picker .box input{margin:8px;padding:6px 8px;background:var(--bg);border:1px solid var(--line);border-radius:6px}
+.picker .list{overflow:auto;padding:0 4px 6px}
+.picker label{display:flex;gap:8px;align-items:center;padding:5px 8px;border-radius:6px;cursor:pointer}
+.picker label:hover{background:var(--panel2)}
+.picker .cnt{margin-left:auto;color:var(--mute);font-size:11px}
+.bar{display:flex;gap:8px;padding:8px 14px;border-bottom:1px solid var(--line);align-items:center;flex-wrap:wrap}
+.bar input[type=text]{flex:1;min-width:200px;padding:6px 10px;background:var(--panel);border:1px solid var(--line);border-radius:8px}
+.chip{padding:4px 10px;border-radius:99px;border:1px solid var(--line);background:transparent;cursor:pointer;color:var(--mute)}
+.chip.on{background:var(--sel);color:var(--text);border-color:#35507f}
+select{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:5px 8px}
+main{flex:1;display:flex;min-height:0}
+.listwrap{flex:1.7;overflow:auto;min-width:0}
+table{border-collapse:collapse;width:100%}
+thead th{position:sticky;top:0;background:var(--panel);text-align:left;font-weight:600;color:var(--mute);padding:6px 8px;border-bottom:1px solid var(--line);font-size:12px;z-index:1}
+tbody tr{cursor:pointer;border-bottom:1px solid #1b2230}
+tbody tr:hover{background:#171d2b}
+tbody tr.sel{background:var(--sel)}
+td{padding:5px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
+td.path{max-width:360px;font-family:var(--mono);font-size:12px}
+.m{font-weight:700;font-family:var(--mono);font-size:12px}
+.m.GET{color:var(--ok)}.m.POST{color:var(--accent)}.m.PUT,.m.PATCH{color:var(--warn)}.m.DELETE{color:var(--err)}
+.s2{color:var(--ok)}.s3{color:var(--accent)}.s4{color:var(--warn)}.s5,.se{color:var(--err)}
+.app-tag{background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:1px 6px;font-size:11px}
+.detail{flex:1;border-left:1px solid var(--line);display:flex;flex-direction:column;min-width:320px;background:var(--panel)}
+.tabs{display:flex;gap:2px;padding:6px 8px;border-bottom:1px solid var(--line)}
+.tabs button{background:transparent;border:0;padding:6px 10px;border-radius:6px;color:var(--mute);cursor:pointer}
+.tabs button.on{background:var(--sel);color:var(--text)}
+.pane{flex:1;overflow:auto;padding:12px}
+.url{font-family:var(--mono);font-size:12px;word-break:break-all;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;margin-bottom:10px}
+h4{margin:12px 0 6px;color:var(--mute);font-size:12px;text-transform:uppercase;letter-spacing:.6px}
+.kv{display:grid;grid-template-columns:minmax(120px,32%) 1fr;gap:2px 10px;font-family:var(--mono);font-size:12px}
+.kv b{color:#9fb6d8;font-weight:500;word-break:break-all}.kv span{word-break:break-all}
+pre{margin:0;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;font:12px/1.5 var(--mono);white-space:pre-wrap;word-break:break-all}
+.jk{color:#9cc4ff}.js{color:#9be0a6}.jn{color:#f5b971}.jb{color:#d79bf0}.jz{color:var(--mute)}
+.empty{display:flex;align-items:center;justify-content:center;height:100%;color:var(--mute);text-align:center;padding:30px}
+.row-act{display:flex;gap:8px;margin-bottom:10px}
+footer{padding:6px 14px;border-top:1px solid var(--line);color:var(--mute);font-size:12px;display:flex;gap:14px}
+.toast{position:fixed;bottom:44px;left:50%;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--line);padding:8px 14px;border-radius:8px;display:none;z-index:50;max-width:80%}
+@media(max-width:900px){main{flex-direction:column}.detail{border-left:0;border-top:1px solid var(--line)}}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="logo"><i id="dot"></i>ApiSpy</div>
+    <div class="seg" id="modeSeg">
+      <button data-m="apps" class="on" title="Capture chosen programs only (needs Admin)">Target apps</button>
+      <button data-m="system" title="Capture browsers & apps that use the system proxy">All / Websites</button>
+    </div>
+    <div class="picker" id="picker">
+      <button class="btn" id="pickBtn">Choose apps… (0)</button>
+      <div class="box">
+        <input id="appSearch" placeholder="Search running programs">
+        <div class="list" id="appList"></div>
+      </div>
+    </div>
+    <button class="btn go" id="goBtn">▶ Start capture</button>
+    <span class="pill" id="status">Stopped</span>
+    <div class="sp"></div>
+    <button class="btn" id="certBtn" title="Needed once to read HTTPS">Install HTTPS cert</button>
+    <button class="btn" id="harBtn">Export HAR</button>
+    <button class="btn" id="clearBtn">Clear</button>
+  </header>
+  <div class="bar">
+    <input type="text" id="q" placeholder="Filter: url, host, method, status, app, body…">
+    <button class="chip on" data-f="all">All</button>
+    <button class="chip" data-f="api">API only</button>
+    <button class="chip" data-f="err">Errors</button>
+    <select id="appFilter"><option value="">All apps</option></select>
+  </div>
+  <main>
+    <div class="listwrap">
+      <table>
+        <thead><tr><th>#</th><th>Time</th><th>App</th><th>M</th><th>Host</th><th>Path</th><th>Status</th><th>Type</th><th>Size</th><th>ms</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <div class="empty" id="emptyList">Press “Start capture”, then use the target app or open a website.<br>Requests will appear here live.</div>
+    </div>
+    <div class="detail">
+      <div class="tabs" id="tabs">
+        <button data-t="over" class="on">Overview</button><button data-t="req">Request</button><button data-t="res">Response</button><button data-t="curl">cURL</button>
+      </div>
+      <div class="pane" id="pane"><div class="empty">Select a request to inspect it.</div></div>
+    </div>
+  </main>
+  <footer><span id="fCount">0 requests</span><span id="fHint"></span></footer>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const P = new URLSearchParams(location.search);
+const TOKEN = P.get('t') || '';
+const DEMO = P.has('demo');
+const $ = s => document.querySelector(s);
+let flows = [], byId = {}, sel = null, tab = 'over', filter = 'all', mode = 'apps', chosen = new Set(), running = false, since = 0, apps = [];
+
+function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',3200)}
+async function api(path, opt={}){
+  const r = await fetch(path,{...opt,headers:{'X-Token':TOKEN,'Content-Type':'application/json'}});
+  return r.json();
+}
+const esc = s => String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmtSize = n => n==null?'':n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(1)+' MB';
+const fmtTime = ts => new Date(ts*1000).toLocaleTimeString([], {hour12:false});
+const sc = s => s==null?'se':'s'+String(s)[0];
+function isApi(f){
+  const t=(f.ctype||'').toLowerCase();
+  if(t.includes('json')||t.includes('xml')||t.includes('protobuf')||t.includes('grpc')||t.includes('x-www-form')||t.includes('graphql')) return true;
+  if(!t) return f.method!=='GET';
+  return !(t.startsWith('image/')||t.startsWith('font/')||t.includes('css')||t.includes('javascript')||t.includes('html')||t.startsWith('video/')||t.startsWith('audio/'));
+}
+
+/* ---------- list ---------- */
+function visible(){
+  const q=$('#q').value.trim().toLowerCase(), af=$('#appFilter').value;
+  return flows.filter(f=>{
+    if(filter==='api'&&!isApi(f))return false;
+    if(filter==='err'&&!(f.error||f.status>=400))return false;
+    if(af&&f.app!==af)return false;
+    if(q){
+      const full=byId[f.id]&&byId[f.id].req;
+      const hay=(f.method+' '+f.host+f.path+' '+f.status+' '+f.app+' '+f.ctype+' '+(full?(full.text||''):'')).toLowerCase();
+      if(!hay.includes(q))return false;
+    }
+    return true;
+  });
+}
+function renderRows(){
+  const v=visible();
+  $('#emptyList').style.display=flows.length?'none':'flex';
+  $('#rows').innerHTML=v.slice(-1500).map(f=>`<tr data-id="${f.id}" class="${sel===f.id?'sel':''}">
+    <td>${f.seq}</td><td>${fmtTime(f.ts)}</td><td>${f.app?`<span class="app-tag">${esc(f.app)}</span>`:''}</td>
+    <td class="m ${f.method}">${esc(f.method)}</td><td>${esc(f.host)}</td><td class="path" title="${esc(f.path)}">${esc(f.path)}</td>
+    <td class="${sc(f.status)}">${f.error?'ERR':f.status??''}</td><td>${esc((f.ctype||'').replace('application/',''))}</td><td>${fmtSize(f.size)}</td><td>${f.dur??''}</td></tr>`).join('');
+  $('#fCount').textContent=`${v.length} shown / ${flows.length} captured`;
+  const names=[...new Set(flows.map(f=>f.app).filter(Boolean))].sort(), cur=$('#appFilter').value;
+  const html='<option value="">All apps</option>'+names.map(n=>`<option ${n===cur?'selected':''}>${esc(n)}</option>`).join('');
+  if($('#appFilter').innerHTML!==html)$('#appFilter').innerHTML=html;
+}
+$('#rows').addEventListener('click',async e=>{
+  const tr=e.target.closest('tr'); if(!tr)return;
+  sel=tr.dataset.id; renderRows(); await loadDetail();
+});
+
+/* ---------- detail ---------- */
+async function loadDetail(){
+  if(!sel)return;
+  if(!byId[sel]){ byId[sel]=DEMO?demoDetail(sel):await api('/api/flow/'+sel); }
+  renderDetail();
+}
+function hdrs(h){return h&&h.length?`<div class="kv">${h.map(([k,v])=>`<b>${esc(k)}</b><span>${esc(v)}</span>`).join('')}</div>`:'<i class="jz">none</i>'}
+function pretty(text,ct){
+  if(text==null||text==='')return '<i class="jz">(empty)</i>';
+  try{
+    const j=JSON.parse(text);
+    return '<pre>'+colorJson(JSON.stringify(j,null,2))+'</pre>';
+  }catch(e){}
+  if((ct||'').includes('x-www-form')){
+    try{return '<div class="kv">'+[...new URLSearchParams(text)].map(([k,v])=>`<b>${esc(k)}</b><span>${esc(v)}</span>`).join('')+'</div>'}catch(e){}
+  }
+  return '<pre>'+esc(text)+'</pre>';
+}
+function colorJson(s){
+  return esc(s).replace(/(&quot;(?:\\.|[^&\\])*?&quot;)(\s*:)?|\b(true|false|null)\b|-?\d+\.?\d*(?:[eE][+-]?\d+)?/g,(m,str,colon,kw)=>{
+    if(str)return colon?`<span class="jk">${str}</span>${colon}`:`<span class="js">${str}</span>`;
+    if(kw)return `<span class="jb">${m}</span>`;
+    return `<span class="jn">${m}</span>`;
+  });
+}
+function ctOf(h){const x=(h||[]).find(([k])=>k.toLowerCase()==='content-type');return x?x[1]:''}
+function bodyView(b){
+  if(!b)return '<i class="jz">no data</i>';
+  if(b.b64)return `<i class="jz">Binary data (${fmtSize(b.size)})</i>`;
+  return pretty(b.text,ctOf(b.headers));
+}
+function curlOf(d){
+  const r=d.req; let s=`curl -X ${d.method} '${d.url}'`;
+  r.headers.forEach(([k,v])=>{ if(!['host','content-length','proxy-connection','connection'].includes(k.toLowerCase())) s+=` \\\n  -H '${k}: ${String(v).replace(/'/g,"'\\''")}'`;});
+  if(r.text) s+=` \\\n  --data-raw '${r.text.replace(/'/g,"'\\''")}'`;
+  return s;
+}
+function renderDetail(){
+  const d=byId[sel], pane=$('#pane'); if(!d)return;
+  if(tab==='over'){
+    pane.innerHTML=`<div class="url">${esc(d.method)} ${esc(d.url)}</div>
+    <div class="kv"><b>Status</b><span class="${sc(d.status)}">${d.error?('ERROR: '+esc(d.error)):d.status+' '+esc(d.res&&d.res.reason||'')}</span>
+    <b>App</b><span>${esc(d.app||'—')}</span><b>Type</b><span>${esc(d.ctype||'—')}</span>
+    <b>Size</b><span>${fmtSize(d.size)}</span><b>Time</b><span>${d.dur??'—'} ms</span><b>Protocol</b><span>${esc(d.req.http)}</span></div>
+    <h4>Query / Body preview</h4>${bodyView({...d.req,headers:d.req.headers})}
+    <h4>Response preview</h4>${d.res?bodyView({...d.res,headers:d.res.headers}):'<i class="jz">no response</i>'}`;
+  }else if(tab==='req'){
+    pane.innerHTML=`<div class="row-act"><button class="btn" id="cpU">Copy URL</button></div><h4>Headers</h4>${hdrs(d.req.headers)}<h4>Body</h4>${bodyView({...d.req,headers:d.req.headers})}`;
+    $('#cpU').onclick=()=>{navigator.clipboard.writeText(d.url);toast('URL copied')};
+  }else if(tab==='res'){
+    pane.innerHTML=d.res?`<div class="row-act"><button class="btn" id="cpB">Copy body</button></div><h4>Headers</h4>${hdrs(d.res.headers)}<h4>Body</h4>${bodyView({...d.res,headers:d.res.headers})}`:'<div class="empty">No response (connection error).</div>';
+    const b=$('#cpB'); if(b)b.onclick=()=>{navigator.clipboard.writeText(d.res.text||'');toast('Body copied')};
+  }else{
+    const c=curlOf(d);
+    pane.innerHTML=`<div class="row-act"><button class="btn" id="cpC">Copy cURL</button></div><pre>${esc(c)}</pre>`;
+    $('#cpC').onclick=()=>{navigator.clipboard.writeText(c);toast('cURL copied')};
+  }
+}
+$('#tabs').addEventListener('click',e=>{
+  const b=e.target.closest('button'); if(!b)return;
+  tab=b.dataset.t; [...$('#tabs').children].forEach(x=>x.classList.toggle('on',x===b)); renderDetail();
+});
+
+/* ---------- controls ---------- */
+$('#modeSeg').addEventListener('click',e=>{
+  const b=e.target.closest('button'); if(!b||running)return; mode=b.dataset.m;
+  [...$('#modeSeg').children].forEach(x=>x.classList.toggle('on',x===b));
+  $('#picker').style.display=mode==='apps'?'':'none';
+  $('#fHint').textContent=mode==='apps'?'Per-app mode: pick programs, or leave empty to capture every program (Admin needed).':'System mode: browsers and apps that respect the Windows proxy are captured.';
+});
+$('#pickBtn').onclick=async()=>{ $('#picker').classList.toggle('open'); if($('#picker').classList.contains('open'))await loadApps(); };
+document.addEventListener('click',e=>{if(!e.target.closest('#picker'))$('#picker').classList.remove('open')});
+$('#appSearch').oninput=renderApps;
+async function loadApps(){ apps=DEMO?demoApps():(await api('/api/apps')).apps; renderApps(); }
+function renderApps(){
+  const q=$('#appSearch').value.toLowerCase();
+  $('#appList').innerHTML=apps.filter(a=>a.name.toLowerCase().includes(q)).map(a=>
+    `<label><input type="checkbox" value="${esc(a.name)}" ${chosen.has(a.name)?'checked':''}>${esc(a.name)}<span class="cnt">${a.count>1?'×'+a.count:''}</span></label>`).join('');
+}
+$('#appList').addEventListener('change',e=>{
+  e.target.checked?chosen.add(e.target.value):chosen.delete(e.target.value);
+  $('#pickBtn').textContent=`Choose apps… (${chosen.size})`;
+});
+$('#goBtn').onclick=async()=>{
+  if(DEMO){running=!running;setRun();return}
+  if(running){await api('/api/stop',{method:'POST',body:'{}'});}
+  else{
+    const r=await api('/api/start',{method:'POST',body:JSON.stringify({mode,apps:[...chosen]})});
+    if(!r.ok){toast(r.error||'Could not start');return}
+  }
+  await poll(true);
+};
+$('#clearBtn').onclick=async()=>{ if(!DEMO)await api('/api/clear',{method:'POST',body:'{}'}); flows=[];byId={};since=0;sel=null;renderRows();$('#pane').innerHTML='<div class="empty">Select a request to inspect it.</div>'};
+$('#harBtn').onclick=()=>{ if(DEMO){toast('Demo mode');return} location.href='/api/export.har?t='+encodeURIComponent(TOKEN) };
+$('#certBtn').onclick=async()=>{ if(DEMO){toast('Demo mode');return} const r=await api('/api/install-cert',{method:'POST',body:'{}'}); toast(r.ok?'Certificate installed ✓':('Cert: '+(r.msg||r.error))) };
+$('#q').oninput=renderRows; $('#appFilter').onchange=renderRows;
+document.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{filter=c.dataset.f;document.querySelectorAll('.chip').forEach(x=>x.classList.toggle('on',x===c));renderRows()});
+
+function setRun(){
+  $('#dot').classList.toggle('on',running);
+  $('#goBtn').textContent=running?'■ Stop capture':'▶ Start capture';
+  $('#goBtn').className='btn '+(running?'stop':'go');
+  $('#status').textContent=running?'Capturing…':'Stopped'; $('#status').classList.toggle('ok',running);
+  $('#modeSeg').style.pointerEvents=running?'none':'';
+}
+async function poll(force){
+  try{
+    const s=await api('/api/status');
+    running=s.running; setRun();
+    if(!s.windows&&!window._w){window._w=1;$('#fHint').textContent='(Non-Windows build: only system/proxy mode works)'}
+    const r=await api('/api/flows?since='+since);
+    if(r.flows&&r.flows.length){ r.flows.forEach(f=>{flows.push(f); since=Math.max(since,f.seq)}); renderRows(); }
+    else if(force)renderRows();
+  }catch(e){}
+}
+
+/* ---------- demo data ---------- */
+function demoApps(){return ['chrome.exe','Telegram.exe','Discord.exe','GameLauncher.exe','Spotify.exe','msedge.exe','Code.exe','steam.exe'].map((n,i)=>({name:n,count:i%3?1:4}))}
+const DEMO_FLOWS=[
+ ['GameLauncher.exe','POST','https','api.mygame.com','/v2/auth/login',200,'application/json',{email:'player@mail.com',password:'••••••••',device_id:'a91f-22c0'},{token:'eyJhbGciOiJIUzI1NiJ9.eyJ1aWQiOjEwMn0.x9',user:{id:102,name:'Rafi',level:34}}],
+ ['GameLauncher.exe','GET','https','api.mygame.com','/v2/profile?uid=102',200,'application/json',null,{id:102,name:'Rafi',coins:12850,gems:42,vip:true}],
+ ['GameLauncher.exe','GET','https','cdn.mygame.com','/patch/manifest.json',200,'application/json',null,{version:'4.12.1',files:[{n:'data.pak',s:482113221},{n:'lang.bin',s:921000}]}],
+ ['chrome.exe','GET','https','www.example-shop.com','/',200,'text/html',null,'<!doctype html><html>…</html>'],
+ ['chrome.exe','GET','https','www.example-shop.com','/api/products?page=1&limit=20',200,'application/json',null,{page:1,total:248,items:[{id:1,name:'Turbo 4 Pro Unlock',price:350},{id:2,name:'Redmi Note FRP',price:200}]}],
+ ['chrome.exe','POST','https','www.example-shop.com','/api/cart/add',201,'application/json',{product_id:1,qty:1},{ok:true,cart_count:1}],
+ ['chrome.exe','GET','https','www.example-shop.com','/static/app.9f3a.js',200,'application/javascript',null,'/* js */'],
+ ['Telegram.exe','POST','https','api.telegram.org','/bot123:ABC/getUpdates',200,'application/json',{offset:0,timeout:30},{ok:true,result:[]}],
+ ['Discord.exe','GET','https','discord.com','/api/v9/users/@me',200,'application/json',null,{id:'8231',username:'rafi',premium_type:0}],
+ ['GameLauncher.exe','POST','https','api.mygame.com','/v2/shop/purchase',403,'application/json',{item:'gem_pack_big'},{error:'forbidden',code:'E403'}],
+ ['Spotify.exe','GET','https','api.spotify.com','/v1/me/player',204,'',null,''],
+ ['chrome.exe','GET','https','www.example-shop.com','/api/orders/9921',404,'application/json',null,{error:'not found'}],
+];
+function demoDetail(id){return byId['__d'+id]}
+function loadDemo(){
+  const t0=Date.now()/1000-120;
+  DEMO_FLOWS.forEach((d,i)=>{
+    const [app,m,sch,host,path,st,ct,rq,rs]=d, id='d'+i;
+    const rt=x=>x==null?null:(typeof x==='string'?x:JSON.stringify(x));
+    const rec={id,seq:i+1,ts:t0+i*8.3,method:m,scheme:sch,host,path,status:st,ctype:ct,size:(rt(rs)||'').length,dur:40+(i*37)%380,app,error:null,ws:false};
+    flows.push(rec); since=rec.seq;
+    byId[id]={...rec,url:`${sch}://${host}${path}`,
+      req:{headers:[['Host',host],['User-Agent','Mozilla/5.0 (Windows NT 10.0; Win64; x64)'],['Accept','application/json'],['Authorization','Bearer eyJhbGciOi…'],...(rq?[['Content-Type','application/json']]:[])],text:rt(rq),size:(rt(rq)||'').length,http:'HTTP/2.0'},
+      res:{headers:[['Content-Type',ct||'text/plain'],['Server','cloudflare'],['Cache-Control','no-store']],text:rt(rs),size:(rt(rs)||'').length,http:'HTTP/2.0',reason:st==200?'OK':st==201?'Created':st==204?'No Content':st==403?'Forbidden':'Not Found'}};
+  });
+  flows.forEach(f=>{byId['__d'+f.id]=byId[f.id]});
+  running=true; setRun(); renderRows();
+  sel='d0'; renderDetail=renderDetail; loadDetail();
+  chosen=new Set(['GameLauncher.exe','chrome.exe']); $('#pickBtn').textContent='Choose apps… (2)';
+}
+if(DEMO){ loadDemo(); $('#fHint').textContent='DEMO preview — sample data only'; }
+else{ poll(true); setInterval(poll,800); }
+$('#fHint').textContent=$('#fHint').textContent||'Per-app mode: pick programs, or leave empty to capture every program (Admin needed).';
+</script>
+</body>
+</html>
