@@ -1,0 +1,29 @@
+name: Build ApiSpy exe
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Build exe (asks for Administrator on launch)
+        run: >
+          pyinstaller --noconfirm --onefile --name ApiSpy --uac-admin
+          --add-data "ui;ui"
+          --collect-all mitmproxy --collect-all mitmproxy_rs --collect-all mitmproxy_windows
+          --hidden-import psutil
+          apispy.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ApiSpy-exe
+          path: dist/ApiSpy.exe
