@@ -97,6 +97,7 @@ footer{padding:6px 14px;border-top:1px solid var(--line);color:var(--mute);font-
     <button class="btn" id="loadBtn" title="Open a saved session">Load session</button>
     <input type="file" id="loadFile" accept=".json" style="display:none">
     <button class="btn" id="harBtn">Export HAR</button>
+    <button class="btn" id="safeTxtBtn" title="Export captured API details with secrets redacted">Export API Details (.txt)</button>
     <button class="btn" id="clearBtn">Clear</button>
   </header>
   <div class="bar">
@@ -304,6 +305,88 @@ $('#goBtn').onclick=async()=>{
 };
 $('#clearBtn').onclick=async()=>{ if(!DEMO)await api('/api/clear',{method:'POST',body:'{}'}); flows=[];byId={};since=0;sel=null;renderRows();$('#pane').innerHTML='<div class="empty">Select a request to inspect it.</div>'};
 $('#harBtn').onclick=()=>{ if(DEMO){toast('Demo mode');return} location.href='/api/export.har?t='+encodeURIComponent(TOKEN) };
+
+function redactSensitiveText(value) {
+  if (value == null) return value;
+  let s = String(value);
+  // Redact common credential/session fields in JSON and URL-encoded payloads.
+  const sensitive = /(?:authorization|proxy-authorization|cookie|set-cookie|x-csrf-token|csrf(?:token)?|xsrf(?:token)?|access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|client[_-]?secret|session(?:id)?|sid|jwt|password)/i;
+  try {
+    const j = JSON.parse(s);
+    const walk = obj => {
+      if (Array.isArray(obj)) return obj.map(walk);
+      if (obj && typeof obj === 'object') {
+        const out = {};
+        for (const [k,v] of Object.entries(obj)) out[k] = sensitive.test(k) ? '[REDACTED]' : walk(v);
+        return out;
+      }
+      return obj;
+    };
+    return JSON.stringify(walk(j), null, 2);
+  } catch(e) {}
+  if (s.includes('=') && !s.trim().startsWith('<')) {
+    try {
+      const params = new URLSearchParams(s);
+      if ([...params.keys()].length) {
+        for (const k of [...params.keys()]) if (sensitive.test(k)) params.set(k, '[REDACTED]');
+        return params.toString();
+      }
+    } catch(e) {}
+  }
+  return s;
+}
+function redactHeaders(headers) {
+  const sensitive = /^(authorization|proxy-authorization|cookie|set-cookie|x-csrf-token|x-xsrf-token|.*csrf.*|.*xsrf.*|.*session.*|.*token.*|.*api[-_]?key.*|.*secret.*)$/i;
+  return (headers || []).map(([k,v]) => [k, sensitive.test(k) ? '[REDACTED]' : redactSensitiveText(v)]);
+}
+function safeTextExport() {
+  if (DEMO) { toast('Demo mode'); return; }
+  if (!flows.length) { toast('No captured requests to export'); return; }
+  const lines = [
+    'ApiSpy — API Request Details (SAFE / REDACTED)',
+    'Generated: ' + new Date().toISOString(),
+    'Requests: ' + flows.length,
+    '',
+    'NOTE: Cookie, Authorization, CSRF/XSRF tokens, API keys, secrets and common session fields are redacted.',
+    'This export is for API structure/debugging. Use an official API credential on your own backend.',
+    '='.repeat(78),
+    ''
+  ];
+  flows.forEach((f, i) => {
+    const d = byId[f.id];
+    lines.push(`#${i+1} ${f.method} ${f.url || (f.scheme+'://'+f.host+f.path)}`);
+    lines.push(`Time: ${fmtTime(f.ts)} | Status: ${f.status ?? '—'} | App: ${f.app || '—'} | Type: ${f.ctype || '—'}`);
+    if (!d) {
+      lines.push('Request detail was not loaded; select this request and export again to include full details.');
+      lines.push('-'.repeat(78), '');
+      return;
+    }
+    lines.push('', '[REQUEST HEADERS]');
+    for (const [k,v] of redactHeaders(d.req && d.req.headers)) lines.push(`${k}: ${v}`);
+    lines.push('', '[REQUEST BODY]');
+    lines.push(redactSensitiveText((d.req && d.req.text) || '(empty)'));
+    if (d.res) {
+      lines.push('', '[RESPONSE STATUS]', String(d.status ?? ''));
+      lines.push('', '[RESPONSE HEADERS]');
+      for (const [k,v] of redactHeaders(d.res.headers)) lines.push(`${k}: ${v}`);
+      lines.push('', '[RESPONSE BODY]');
+      lines.push(redactSensitiveText(d.res.text || (d.res.b64 ? '[binary response body]' : '(empty)')));
+    }
+    lines.push('', '-'.repeat(78), '');
+  });
+  const blob = new Blob([lines.join('\n')], {type:'text/plain;charset=utf-8'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'apispy-api-details-redacted-' + new Date().toISOString().replace(/[:.]/g,'-') + '.txt';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  toast('Redacted API details exported');
+}
+$('#safeTxtBtn').onclick=safeTextExport;
+
 $('#saveBtn').onclick=()=>{ if(DEMO){toast('Demo mode');return} location.href='/api/export.json?t='+encodeURIComponent(TOKEN) };
 $('#loadBtn').onclick=()=>$('#loadFile').click();
 $('#loadFile').onchange=async e=>{
