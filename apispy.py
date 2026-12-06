@@ -17,6 +17,7 @@ import collections
 import json
 import os
 import secrets
+import socket
 import subprocess
 import sys
 import threading
@@ -119,6 +120,7 @@ def _body(msg):
     return None, base64.b64encode(chunk).decode(), size
 
 
+PASS_HOSTS = set()
 _pid_cache = {}
 
 
@@ -201,6 +203,41 @@ class Addon:
         except Exception as e:
             print("addon error:", e, file=sys.stderr)
 
+    # --- keep apps working: if an app rejects our certificate (pinning / own CA
+    # store, e.g. Firefox), stop intercepting that host so its internet still works.
+    def tls_clienthello(self, data):
+        try:
+            sni = data.client_hello.sni
+            if not sni and data.context.server.address:
+                sni = data.context.server.address[0]
+            if sni and sni in PASS_HOSTS:
+                data.ignore_connection = True
+        except Exception:
+            pass
+
+    def tls_failed_client(self, data):
+        try:
+            sni = data.conn.sni
+            if not sni and data.context.server.address:
+                sni = data.context.server.address[0]
+            if not sni:
+                return
+            first = sni not in PASS_HOSTS
+            PASS_HOSTS.add(sni)
+            if first:
+                STORE.add({
+                    "id": "tls-" + secrets.token_hex(6), "ts": time.time(), "method": "TLS",
+                    "scheme": "https", "host": sni, "path": "/ (not decrypted)", "url": "https://" + sni,
+                    "status": None, "ctype": "", "size": 0, "dur": None, "ws": False,
+                    "app": self.label_hint or "",
+                    "error": "App rejected the ApiSpy certificate (pinning / own cert store). "
+                             "This host now passes through untouched so the app keeps working; "
+                             "its content cannot be read.",
+                    "req": {"headers": [], "text": "", "b64": None, "size": 0, "http": ""},
+                    "res": None})
+        except Exception:
+            pass
+
 
 # ------------------------------------------------------------- system proxy
 class SystemProxy:
@@ -217,6 +254,59 @@ class SystemProxy:
             w.InternetSetOptionW(0, 37, 0, 0)  # refresh
         except Exception:
             pass
+
+    def current(self):
+        if not IS_WIN:
+            return None
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.KEY) as k:
+                en = winreg.QueryValueEx(k, "ProxyEnable")[0]
+                try:
+                    srv = winreg.QueryValueEx(k, "ProxyServer")[0]
+                except FileNotFoundError:
+                    srv = ""
+                return en, srv
+        except Exception:
+            return None
+
+    def existing_upstream(self):
+        """If the user already uses an HTTP proxy (VPN/proxy app), chain through it."""
+        cur = self.current()
+        if not cur or not cur[0] or not cur[1]:
+            return None
+        srv = cur[1]
+        if "=" in srv:
+            parts = dict(p.split("=", 1) for p in srv.split(";") if "=" in p)
+            srv = parts.get("https") or parts.get("http") or ""
+        srv = srv.replace("http://", "").replace("https://", "").strip()
+        if not srv or ":" not in srv:
+            return None
+        host, _, port = srv.rpartition(":")
+        if host in ("127.0.0.1", "localhost") and port == str(PROXY_PORT):
+            return None  # left over from an earlier ApiSpy run
+        return "http://" + srv
+
+    def recover_stale(self):
+        """If the system proxy still points at a dead ApiSpy port, switch it off."""
+        cur = self.current()
+        if not cur or not cur[0]:
+            return
+        srv = cur[1] or ""
+        if srv.startswith("127.0.0.1:"):
+            try:
+                port = int(srv.split(":")[1].split(";")[0])
+            except ValueError:
+                return
+            if not _listening(port):
+                import winreg
+                try:
+                    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.KEY, 0,
+                                        winreg.KEY_SET_VALUE) as k:
+                        winreg.SetValueEx(k, "ProxyEnable", 0, winreg.REG_DWORD, 0)
+                    self._refresh()
+                except Exception:
+                    pass
 
     def enable(self, port):
         if not IS_WIN:
@@ -255,6 +345,27 @@ class SystemProxy:
             self._refresh()
 
 
+def _listening(port):
+    try:
+        with socket.create_connection(("127.0.0.1", port), 0.5):
+            return True
+    except OSError:
+        return False
+
+
+def _free_port():
+    for p in (PROXY_PORT, 0):
+        s = socket.socket()
+        try:
+            s.bind(("127.0.0.1", p))
+            port = s.getsockname()[1]
+            s.close()
+            return port
+        except OSError:
+            s.close()
+    raise RuntimeError("No free local port for the capture proxy")
+
+
 # ------------------------------------------------------------------ capture
 class Capture:
     def __init__(self):
@@ -265,24 +376,42 @@ class Capture:
         self.mode = None
         self.apps = []
         self.error = None
+        self.port = PROXY_PORT
+        self.upstream = None
         self.sysproxy = SystemProxy()
+
+    def _shutdown_engine(self):
+        if self.master and self.loop:
+            try:
+                self.loop.call_soon_threadsafe(self.master.shutdown)
+            except Exception:
+                pass
+        if self.thread:
+            self.thread.join(5)
 
     def start(self, mode, apps):
         if self.running:
             raise RuntimeError("Already running")
         self.error = None
+        self.upstream = None
         if mode == "apps":
             if not IS_WIN:
                 raise RuntimeError("Per-app capture needs Windows (mitmproxy local mode).")
             if not is_admin():
                 raise RuntimeError("Run ApiSpy as Administrator for per-app capture.")
-            spec = "local:" + ",".join(apps) if apps else "local"
-            modes = [spec]
+            if not apps:
+                raise RuntimeError("Choose at least one app (capturing every program can cut your internet).")
+            modes = ["local:" + ",".join(apps)]
         else:
-            modes = [f"regular@{PROXY_PORT}"]
+            self.port = _free_port()
+            self.upstream = self.sysproxy.existing_upstream()
+            modes = [f"upstream:{self.upstream}@{self.port}" if self.upstream
+                     else f"regular@{self.port}"]
         hint = apps[0] if (mode == "apps" and len(apps) == 1) else ""
         ready = threading.Event()
         state = {}
+        self.master = None
+        self.loop = None
 
         def runner():
             async def main():
@@ -290,7 +419,7 @@ class Capture:
                 from mitmproxy.tools.dump import DumpMaster
                 opts = options.Options(mode=modes, listen_host="127.0.0.1" if mode == "system" else "")
                 if mode == "system":
-                    opts.update(listen_port=PROXY_PORT)
+                    opts.update(listen_port=self.port)
                 m = DumpMaster(opts, with_termlog=False, with_dumper=False)
                 m.addons.add(Addon(hint))
                 self.master = m
@@ -302,33 +431,62 @@ class Capture:
                 asyncio.run(main())
             except Exception as e:  # noqa
                 state["err"] = str(e)
-                self.error = str(e)
                 ready.set()
-            finally:
-                self.running = False
 
         self.thread = threading.Thread(target=runner, daemon=True)
         self.thread.start()
         ready.wait(15)
-        time.sleep(0.8)
-        if "err" in state:
-            raise RuntimeError(state["err"])
+
+        # Do NOT touch Windows settings until the engine is really up.
+        t0 = time.time()
+        up = False
+        while time.time() - t0 < 12:
+            if "err" in state or not self.thread.is_alive():
+                break
+            if mode == "system":
+                if _listening(self.port):
+                    up = True
+                    break
+            elif time.time() - t0 > 2.5:
+                up = True
+                break
+            time.sleep(0.3)
+        if not up:
+            self._shutdown_engine()
+            raise RuntimeError("Capture engine failed to start: " + state.get("err", "proxy port not ready"))
+
         self.running = True
         self.mode = mode
         self.apps = apps
         if mode == "system":
-            self.sysproxy.enable(PROXY_PORT)
+            try:
+                self.sysproxy.enable(self.port)
+            except Exception as e:
+                self.running = False
+                self._shutdown_engine()
+                raise RuntimeError("Could not set Windows proxy: " + str(e))
+        threading.Thread(target=self._watch, daemon=True).start()
+
+    def _watch(self):
+        """If the engine dies, give the internet back immediately."""
+        bad = 0
+        while self.running:
+            time.sleep(2)
+            ok = bool(self.thread and self.thread.is_alive())
+            if ok and self.mode == "system":
+                ok = _listening(self.port)
+            bad = 0 if ok else bad + 1
+            if bad >= 2:
+                self.error = "Capture engine stopped - your internet settings were restored."
+                self.sysproxy.restore()
+                self.running = False
+                self.mode = None
+                break
 
     def stop(self):
-        self.sysproxy.restore()
-        if self.master and self.loop and self.running:
-            try:
-                self.loop.call_soon_threadsafe(self.master.shutdown)
-            except Exception:
-                pass
-        if self.thread:
-            self.thread.join(5)
         self.running = False
+        self.sysproxy.restore()
+        self._shutdown_engine()
         self.mode = None
 
 
@@ -422,6 +580,86 @@ def to_har():
                     "entries": entries}}
 
 
+def auto_cert():
+    """Install the HTTPS certificate automatically the first time (Windows)."""
+    if not IS_WIN:
+        return "skipped"
+    p, err = ensure_cert()
+    if err:
+        return "failed: " + err
+    if cert_trusted():
+        return "ok"
+    ok, msg = install_cert()
+    return "installed" if ok and cert_trusted() else ("failed: " + msg)
+
+
+def cert_trusted():
+    """True when the ApiSpy/mitmproxy CA is in the Windows trusted root store."""
+    if not IS_WIN:
+        return None
+    for args in (["certutil", "-store", "Root", "mitmproxy"],
+                 ["certutil", "-user", "-store", "Root", "mitmproxy"]):
+        try:
+            r = subprocess.run(args, capture_output=True, text=True, timeout=20)
+            if r.returncode == 0 and "mitmproxy" in r.stdout.lower():
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def replay(data):
+    """Re-send an (edited) request directly, bypassing the proxy."""
+    import urllib.error
+    import urllib.request
+    body = data.get("body")
+    hdrs = {k: v for k, v in data.get("headers", [])
+            if k.lower() not in ("host", "content-length", "proxy-connection", "connection",
+                                 "accept-encoding", "transfer-encoding")}
+    req = urllib.request.Request(data["url"], data=body.encode() if body else None,
+                                 headers=hdrs, method=data.get("method", "GET"))
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    t0 = time.time()
+    try:
+        res = opener.open(req, timeout=30)
+    except urllib.error.HTTPError as e:
+        res = e
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+    raw = res.read(MAX_BODY)
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        text = raw.decode("latin-1")
+    return {"ok": True, "status": res.status if hasattr(res, "status") else res.code,
+            "headers": list(res.headers.items()), "text": text,
+            "ms": round((time.time() - t0) * 1000)}
+
+
+def export_session():
+    out = []
+    for s in STORE.summaries(0):
+        r = STORE.get(s["id"])
+        if r:
+            out.append(r)
+    return {"apispy": 1, "flows": out}
+
+
+def import_session(data):
+    n = 0
+    for r in data.get("flows", []):
+        if isinstance(r, dict) and "id" in r and "req" in r:
+            r = dict(r)
+            r["id"] = r["id"] + "-i" + str(STORE.seq + 1)
+            STORE.add(r)
+            n += 1
+    return n
+
+
+import atexit  # noqa: E402
+atexit.register(lambda: CAP.stop())
+
+
 # ---------------------------------------------------------------- web server
 class Handler(BaseHTTPRequestHandler):
     server_version = "ApiSpy"
@@ -463,7 +701,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/status":
             return self._send(200, {"running": CAP.running, "mode": CAP.mode, "apps": CAP.apps,
                                     "admin": is_admin(), "windows": IS_WIN,
-                                    "proxy_port": PROXY_PORT, "error": CAP.error,
+                                    "proxy_port": CAP.port, "error": CAP.error,
+                                    "upstream": CAP.upstream,
                                     "count": len(STORE.order), "cert": cert_path()})
         if u.path == "/api/flows":
             since = int(qs.get("since", ["0"])[0])
@@ -473,6 +712,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200 if r else 404, r or {"error": "not found"})
         if u.path == "/api/apps":
             return self._send(200, {"apps": list_apps()})
+        if u.path == "/api/export.json":
+            return self._send(200, export_session(), "application/json",
+                              {"Content-Disposition": 'attachment; filename="apispy-session.json"'})
         if u.path == "/api/export.har":
             return self._send(200, to_har(), "application/json",
                               {"Content-Disposition": 'attachment; filename="apispy.har"'})
@@ -490,8 +732,13 @@ class Handler(BaseHTTPRequestHandler):
             data = {}
         try:
             if u.path == "/api/start":
+                cert = auto_cert()
                 CAP.start(data.get("mode", "system"), [a for a in data.get("apps", []) if a])
-                return self._send(200, {"ok": True})
+                return self._send(200, {"ok": True, "cert": cert})
+            if u.path == "/api/replay":
+                return self._send(200, replay(data))
+            if u.path == "/api/import":
+                return self._send(200, {"ok": True, "n": import_session(data)})
             if u.path == "/api/stop":
                 CAP.stop()
                 return self._send(200, {"ok": True})
@@ -519,6 +766,10 @@ def open_ui(url):
 
 def main():
     headless = "--no-ui" in sys.argv
+    try:
+        CAP.sysproxy.recover_stale()  # fixes "internet off" left by a crashed earlier run
+    except Exception:
+        pass
     srv = ThreadingHTTPServer(("127.0.0.1", APP_PORT), Handler)
     url = f"http://127.0.0.1:{APP_PORT}/?t={TOKEN}"
     print("ApiSpy UI:", url, flush=True)

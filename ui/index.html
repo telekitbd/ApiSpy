@@ -93,6 +93,9 @@ footer{padding:6px 14px;border-top:1px solid var(--line);color:var(--mute);font-
     <span class="pill" id="status">Stopped</span>
     <div class="sp"></div>
     <button class="btn" id="certBtn" title="Needed once to read HTTPS">Install HTTPS cert</button>
+    <button class="btn" id="saveBtn" title="Save all captured requests to a file">Save session</button>
+    <button class="btn" id="loadBtn" title="Open a saved session">Load session</button>
+    <input type="file" id="loadFile" accept=".json" style="display:none">
     <button class="btn" id="harBtn">Export HAR</button>
     <button class="btn" id="clearBtn">Clear</button>
   </header>
@@ -113,7 +116,7 @@ footer{padding:6px 14px;border-top:1px solid var(--line);color:var(--mute);font-
     </div>
     <div class="detail">
       <div class="tabs" id="tabs">
-        <button data-t="over" class="on">Overview</button><button data-t="req">Request</button><button data-t="res">Response</button><button data-t="curl">cURL</button>
+        <button data-t="over" class="on">Overview</button><button data-t="req">Request</button><button data-t="res">Response</button><button data-t="code">Code</button><button data-t="replay">Replay</button>
       </div>
       <div class="pane" id="pane"><div class="empty">Select a request to inspect it.</div></div>
     </div>
@@ -229,11 +232,38 @@ function renderDetail(){
   }else if(tab==='res'){
     pane.innerHTML=d.res?`<div class="row-act"><button class="btn" id="cpB">Copy body</button></div><h4>Headers</h4>${hdrs(d.res.headers)}<h4>Body</h4>${bodyView({...d.res,headers:d.res.headers})}`:'<div class="empty">No response (connection error).</div>';
     const b=$('#cpB'); if(b)b.onclick=()=>{navigator.clipboard.writeText(d.res.text||'');toast('Body copied')};
+  }else if(tab==='code'){
+    const snippets={cURL:curlOf(d),Python:pyOf(d),'JS fetch':fetchOf(d)};
+    pane.innerHTML=Object.entries(snippets).map(([k,v],i)=>`<h4>${k}</h4><div class="row-act"><button class="btn cp" data-i="${i}">Copy</button></div><pre>${esc(v)}</pre>`).join('');
+    const vals=Object.values(snippets);
+    pane.querySelectorAll('.cp').forEach(b=>b.onclick=()=>{navigator.clipboard.writeText(vals[b.dataset.i]);toast('Copied')});
   }else{
-    const c=curlOf(d);
-    pane.innerHTML=`<div class="row-act"><button class="btn" id="cpC">Copy cURL</button></div><pre>${esc(c)}</pre>`;
-    $('#cpC').onclick=()=>{navigator.clipboard.writeText(c);toast('cURL copied')};
+    const hv=d.req.headers.filter(([k])=>!['host','content-length','proxy-connection','connection'].includes(k.toLowerCase())).map(([k,v])=>k+': '+v).join('\n');
+    pane.innerHTML=`<h4>Edit &amp; resend (goes directly to the server)</h4>
+    <div class="row-act"><select id="rpM">${['GET','POST','PUT','PATCH','DELETE'].map(m=>`<option ${m===d.method?'selected':''}>${m}</option>`).join('')}</select>
+    <input id="rpU" style="flex:1;padding:6px 8px;background:var(--bg);border:1px solid var(--line);border-radius:6px" value="${esc(d.url)}"><button class="btn go" id="rpGo">Send</button></div>
+    <h4>Headers (one per line)</h4><textarea id="rpH" rows="6" style="width:100%;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;font:12px var(--mono);color:var(--text)">${esc(hv)}</textarea>
+    <h4>Body</h4><textarea id="rpB" rows="6" style="width:100%;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;font:12px var(--mono);color:var(--text)">${esc(d.req.text||'')}</textarea>
+    <h4>Result</h4><div id="rpR"><i class="jz">Press Send</i></div>`;
+    $('#rpGo').onclick=async()=>{
+      if(DEMO){toast('Demo mode');return}
+      const headers=$('#rpH').value.split('\n').map(l=>{const i=l.indexOf(':');return i>0?[l.slice(0,i).trim(),l.slice(i+1).trim()]:null}).filter(Boolean);
+      $('#rpR').innerHTML='<i class="jz">Sending…</i>';
+      const r=await api('/api/replay',{method:'POST',body:JSON.stringify({method:$('#rpM').value,url:$('#rpU').value,headers,body:$('#rpB').value})});
+      $('#rpR').innerHTML=r.ok?`<div class="kv"><b>Status</b><span class="${sc(r.status)}">${r.status}</span><b>Time</b><span>${r.ms} ms</span></div><h4>Headers</h4>${hdrs(r.headers)}<h4>Body</h4>${pretty(r.text,'')}`:`<span class="se">Error: ${esc(r.error)}</span>`;
+    };
   }
+}
+function pyOf(d){
+  const h={}; d.req.headers.forEach(([k,v])=>{if(!['host','content-length','proxy-connection','connection'].includes(k.toLowerCase()))h[k]=v});
+  let s=`import requests\n\nheaders = ${JSON.stringify(h,null,4)}\n`;
+  if(d.req.text){let j=null;try{j=JSON.parse(d.req.text)}catch(e){} s+=j!==null?`payload = ${JSON.stringify(j,null,4).replace(/\btrue\b/g,'True').replace(/\bfalse\b/g,'False').replace(/\bnull\b/g,'None')}\n\nr = requests.request("${d.method}", "${d.url}", headers=headers, json=payload)\n`:`data = ${JSON.stringify(d.req.text)}\n\nr = requests.request("${d.method}", "${d.url}", headers=headers, data=data)\n`}
+  else s+=`\nr = requests.request("${d.method}", "${d.url}", headers=headers)\n`;
+  return s+'print(r.status_code)\nprint(r.text)';
+}
+function fetchOf(d){
+  const h={}; d.req.headers.forEach(([k,v])=>{if(!['host','content-length','proxy-connection','connection','accept-encoding'].includes(k.toLowerCase()))h[k]=v});
+  return `fetch(${JSON.stringify(d.url)}, {\n  method: ${JSON.stringify(d.method)},\n  headers: ${JSON.stringify(h,null,2).replace(/\n/g,'\n  ')}${d.req.text?`,\n  body: ${JSON.stringify(d.req.text)}`:''}\n}).then(r => r.text()).then(console.log);`;
 }
 $('#tabs').addEventListener('click',e=>{
   const b=e.target.closest('button'); if(!b)return;
@@ -245,7 +275,7 @@ $('#modeSeg').addEventListener('click',e=>{
   const b=e.target.closest('button'); if(!b||running)return; mode=b.dataset.m;
   [...$('#modeSeg').children].forEach(x=>x.classList.toggle('on',x===b));
   $('#picker').style.display=mode==='apps'?'':'none';
-  $('#fHint').textContent=mode==='apps'?'Per-app mode: pick programs, or leave empty to capture every program (Admin needed).':'System mode: browsers and apps that respect the Windows proxy are captured.';
+  $('#fHint').textContent=mode==='apps'?'Per-app mode: choose the program(s) to capture (Admin needed).':'System mode: browsers and apps that respect the Windows proxy are captured.';
 });
 $('#pickBtn').onclick=async()=>{ $('#picker').classList.toggle('open'); if($('#picker').classList.contains('open'))await loadApps(); };
 document.addEventListener('click',e=>{if(!e.target.closest('#picker'))$('#picker').classList.remove('open')});
@@ -262,15 +292,25 @@ $('#appList').addEventListener('change',e=>{
 });
 $('#goBtn').onclick=async()=>{
   if(DEMO){running=!running;setRun();return}
+  if(!running&&mode==='apps'&&chosen.size===0){toast('Choose at least one app first (or use "All / Websites" mode).');return}
   if(running){await api('/api/stop',{method:'POST',body:'{}'});}
   else{
     const r=await api('/api/start',{method:'POST',body:JSON.stringify({mode,apps:[...chosen]})});
     if(!r.ok){toast(r.error||'Could not start');return}
+    if(r.cert==='installed')toast('HTTPS certificate installed automatically ✓');
+    else if((r.cert||'').startsWith('failed'))toast('Cert install failed - press "Install HTTPS cert"');
   }
   await poll(true);
 };
 $('#clearBtn').onclick=async()=>{ if(!DEMO)await api('/api/clear',{method:'POST',body:'{}'}); flows=[];byId={};since=0;sel=null;renderRows();$('#pane').innerHTML='<div class="empty">Select a request to inspect it.</div>'};
 $('#harBtn').onclick=()=>{ if(DEMO){toast('Demo mode');return} location.href='/api/export.har?t='+encodeURIComponent(TOKEN) };
+$('#saveBtn').onclick=()=>{ if(DEMO){toast('Demo mode');return} location.href='/api/export.json?t='+encodeURIComponent(TOKEN) };
+$('#loadBtn').onclick=()=>$('#loadFile').click();
+$('#loadFile').onchange=async e=>{
+  const f=e.target.files[0]; if(!f)return;
+  try{ const r=await api('/api/import',{method:'POST',body:await f.text()}); toast('Loaded '+(r.n||0)+' requests'); }catch(x){toast('Invalid session file')}
+  e.target.value='';
+};
 $('#certBtn').onclick=async()=>{ if(DEMO){toast('Demo mode');return} const r=await api('/api/install-cert',{method:'POST',body:'{}'}); toast(r.ok?'Certificate installed ✓':('Cert: '+(r.msg||r.error))) };
 $('#q').oninput=renderRows; $('#appFilter').onchange=renderRows;
 document.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{filter=c.dataset.f;document.querySelectorAll('.chip').forEach(x=>x.classList.toggle('on',x===c));renderRows()});
@@ -286,6 +326,8 @@ async function poll(force){
   try{
     const s=await api('/api/status');
     running=s.running; setRun();
+    if(s.error&&s.error!==window._lastErr){window._lastErr=s.error;toast(s.error)}
+    if(s.upstream&&running)$('#fHint').textContent='Chained through your existing proxy: '+s.upstream;
     if(!s.windows&&!window._w){window._w=1;$('#fHint').textContent='(Non-Windows build: only system/proxy mode works)'}
     const r=await api('/api/flows?since='+since);
     if(r.flows&&r.flows.length){ r.flows.forEach(f=>{flows.push(f); since=Math.max(since,f.seq)}); renderRows(); }
@@ -328,7 +370,7 @@ function loadDemo(){
 }
 if(DEMO){ loadDemo(); $('#fHint').textContent='DEMO preview — sample data only'; }
 else{ poll(true); setInterval(poll,800); }
-$('#fHint').textContent=$('#fHint').textContent||'Per-app mode: pick programs, or leave empty to capture every program (Admin needed).';
+$('#fHint').textContent=$('#fHint').textContent||'Per-app mode: choose the program(s) to capture (Admin needed).';
 </script>
 </body>
 </html>

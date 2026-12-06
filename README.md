@@ -11,10 +11,13 @@ Windows PC tool to see every API request/response (URL, headers, body, JSON) of 
 1. Run `ApiSpy.exe` (Windows asks for Administrator - needed for per-app capture).
 2. Click **Install HTTPS cert** once (so HTTPS can be read).
 3. Choose a mode:
-   - **Target apps**: pick one or more running programs (or none = all programs). Works even if the app ignores the system proxy.
+   - **Target apps**: pick one or more running programs. Works even if the app ignores the system proxy.
    - **All / Websites**: sets the Windows system proxy; browsers and most apps are captured. It is restored when you press Stop.
 4. Press **Start capture**, then use the app/open the website. Requests appear live.
 5. Click a request: Overview / Request / Response / cURL. Filter by text, **API only**, errors, or app. **Export HAR** saves everything.
+
+## Built-in (nothing to download)
+Everything is inside `ApiSpy.exe`: proxy engine, per-app capture driver, UI (no internet/CDN needed), HTTPS certificate (installed automatically on first Start using Windows' own `certutil`), Replay (edit & resend a request), Code export (cURL / Python / JS fetch), Save/Load session, HAR export. The window opens with Microsoft Edge (already in Windows 10/11); if missing, your default browser is used.
 
 ## Run from source (testing)
 `pip install -r requirements.txt` then `python apispy.py` (add `--no-ui` to only print the URL).
